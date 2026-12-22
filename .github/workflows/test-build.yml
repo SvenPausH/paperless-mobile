@@ -16,7 +16,7 @@ concurrency:
 jobs:
   apk:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
 
@@ -33,10 +33,35 @@ jobs:
       - name: Install native build tools
         run: sudo apt-get update && sudo apt-get install -y ninja-build
 
+      # Contains the compiled OpenCV library, which takes a long time to build.
+      - name: Restore native libraries
+        uses: actions/cache/restore@v4
+        with:
+          path: .dart_tool/hooks_runner
+          key: native-${{ hashFiles('pubspec.lock') }}-${{ github.run_id }}
+          restore-keys: native-${{ hashFiles('pubspec.lock') }}-
+
+      # The OpenCV sources are downloaded from GitHub, which sometimes responds
+      # with "429 Too Many Requests".
+      - name: Create retry helper
+        run: |
+          mkdir -p "$HOME/bin"
+          cat > "$HOME/bin/retry" <<'EOF'
+          #!/usr/bin/env bash
+          for delay in 60 180 300 420 0; do
+            "$@" && exit 0
+            [ "$delay" = 0 ] && exit 1
+            echo "::warning::Failed, retrying in $delay seconds"
+            sleep "$delay"
+          done
+          EOF
+          chmod +x "$HOME/bin/retry"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+
       - name: Get packages and run codegen
         run: |
           flutter pub get --enforce-lockfile
-          dart run build_runner build --delete-conflicting-outputs
+          retry dart run build_runner build --delete-conflicting-outputs
           flutter gen-l10n
           bash scripts/update_changelogs.sh
 
@@ -71,8 +96,15 @@ jobs:
           printf 'storeFile=%s\nstorePassword=android\nkeyAlias=test\nkeyPassword=android\n' \
             "$HOME/test-build.keystore" > android/key.properties
           sed -i 's/-Xmx8G/-Xmx6G/' android/gradle.properties
-          flutter build apk --release --split-per-abi \
+          retry flutter build apk --release --split-per-abi \
             --target-platform android-arm64 --build-number "$((7400 + GITHUB_RUN_NUMBER))"
+
+      - name: Save native libraries
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .dart_tool/hooks_runner
+          key: native-${{ hashFiles('pubspec.lock') }}-${{ github.run_id }}
 
       - uses: actions/upload-artifact@v4
         with:
