@@ -28,6 +28,40 @@ String pageInfoScript(String requestId) => _request(requestId, '''
   });
 ''');
 
+/// Sends the addresses of all links which most likely download the receipt.
+///
+/// Many buttons only consist of an image, so the address is considered as well.
+String findDownloadsScript(String requestId) => _request(requestId, r'''
+  const keywords = /download|herunterladen|pdf/i;
+  const otherDocuments = new RegExp(
+    'agb|datenschutz|privacy|terms|impressum|imprint|widerruf|' +
+    'leistungserkl|anleitung|manual|prospekt|app-?store|play-?store', 'i');
+  const urls = new Set();
+  for (const link of document.querySelectorAll('a[href]')) {
+    let url;
+    try {
+      url = new URL(link.href);
+    } catch (_) {
+      continue;
+    }
+    url.hash = '';
+    if (!/^https?:$/.test(url.protocol) || url.host !== location.host) continue;
+    if (url.href === location.href.split('#')[0]) continue;
+    const label = [
+      link.textContent,
+      link.title,
+      link.getAttribute('aria-label'),
+      ...[...link.querySelectorAll('img')].map((image) => image.alt),
+    ].join(' ');
+    const description = url.pathname + ' ' + label;
+    if (otherDocuments.test(description)) continue;
+    if (link.hasAttribute('download') || keywords.test(description)) {
+      urls.add(url.href);
+    }
+  }
+  return JSON.stringify([...urls]);
+''');
+
 /// Reads the file at [url] with the permissions of the page and sends it
 /// base64 encoded.
 String readFileScript(String requestId, String url) => _request(requestId, '''
