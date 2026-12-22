@@ -56,7 +56,7 @@ String? _decode(
       case QrCodePreprocessing.none:
         break;
       case QrCodePreprocessing.blur:
-        cv4.gaussianBlur(mat, (3, 3), 0, dst: mat);
+        cv4.medianBlur(mat, 3, dst: mat);
       case QrCodePreprocessing.invert:
         cv4.bitwiseNOT(mat, dst: mat);
     }
