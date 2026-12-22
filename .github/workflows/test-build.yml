@@ -1,0 +1,82 @@
+# Builds an installable test app. Only for this fork, not part of the pull request.
+name: Test build
+
+on:
+  push:
+    branches: [test-build]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-build
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.41.0"
+          cache: true
+
+      - name: Install native build tools
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Get packages and run codegen
+        run: |
+          flutter pub get --enforce-lockfile
+          dart run build_runner build --delete-conflicting-outputs
+          flutter gen-l10n
+          bash scripts/update_changelogs.sh
+
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: Check formatting
+        continue-on-error: true
+        run: dart format --output=show --show=changed --set-exit-if-changed lib/features/receipt_import lib/features/document_scan/view/scanner_page.dart test/src/features/receipt_import
+
+      - name: Test
+        continue-on-error: true
+        run: flutter test test/src/features/receipt_import
+
+      # Keeps the signature stable, so that new builds can be installed as update.
+      - name: Restore debug key
+        id: key
+        uses: actions/cache@v4
+        with:
+          path: ~/test-build.keystore
+          key: test-build-keystore-v1
+
+      - name: Create debug key
+        if: steps.key.outputs.cache-hit != 'true'
+        run: >
+          keytool -genkeypair -keystore ~/test-build.keystore -alias test
+          -storepass android -keypass android -keyalg RSA -keysize 2048
+          -validity 10000 -dname "CN=Paperless QR Test"
+
+      - name: Build
+        run: |
+          printf 'storeFile=%s\nstorePassword=android\nkeyAlias=test\nkeyPassword=android\n' \
+            "$HOME/test-build.keystore" > android/key.properties
+          sed -i 's/-Xmx8G/-Xmx6G/' android/gradle.properties
+          flutter build apk --release --split-per-abi \
+            --target-platform android-arm64 --build-number "$((7400 + GITHUB_RUN_NUMBER))"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paperless-qr-test-apk
+          path: build/app/outputs/flutter-apk/*-release.apk
+          if-no-files-found: error
+          retention-days: 30

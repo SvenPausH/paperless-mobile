@@ -66,6 +66,7 @@ android {
 
     buildTypes {
         getByName("release") {
+            applicationIdSuffix = ".qrtest"
             signingConfig = signingConfigs.getByName("release")
         }
         getByName("debug") {
