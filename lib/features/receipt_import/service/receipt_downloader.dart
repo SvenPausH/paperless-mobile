@@ -38,7 +38,7 @@ class ReceiptDownloader {
         options: Options(
           responseType: ResponseType.bytes,
           headers: {
-            if (userAgent != null) HttpHeaders.userAgentHeader: userAgent,
+            HttpHeaders.userAgentHeader: ?userAgent,
             if (cookies != null && cookies.isNotEmpty)
               HttpHeaders.cookieHeader: cookies,
           },

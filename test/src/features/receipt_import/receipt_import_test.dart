@@ -7,6 +7,7 @@ import 'package:paperless_mobile/features/receipt_import/model/receipt_document.
 import 'package:paperless_mobile/features/receipt_import/processing/qr_code_decoder.dart';
 import 'package:paperless_mobile/features/receipt_import/service/receipt_downloader.dart';
 import 'package:paperless_mobile/features/receipt_import/service/receipt_url.dart';
+import 'package:pdf/widgets.dart' as pw;
 
 class _FakeHttpClientAdapter implements HttpClientAdapter {
   final List<int> body;
@@ -31,7 +32,69 @@ class _FakeHttpClientAdapter implements HttpClientAdapter {
 
 Uint8List _bytes(String content) => Uint8List.fromList(latin1.encode(content));
 
+/// Draws a QR code with a margin into a grayscale image.
+Uint8List _drawQrCode(String content, {required int size, bool dark = false}) {
+  const margin = 60;
+  final codeSize = (size - 2 * margin).toDouble();
+  final image = Uint8List(size * size)
+    ..fillRange(0, size * size, dark ? 0 : 255);
+  final elements = pw.Barcode.qrCode().make(
+    content,
+    width: codeSize,
+    height: codeSize,
+  );
+  for (final bar in elements.whereType<pw.BarcodeBar>()) {
+    if (!bar.black) continue;
+    for (var y = bar.top.round(); y < bar.bottom.round(); y++) {
+      for (var x = bar.left.round(); x < bar.right.round(); x++) {
+        image[(y + margin) * size + x + margin] = dark ? 255 : 0;
+      }
+    }
+  }
+  return image;
+}
+
 void main() {
+  group('decodeQrCodeFromLuminance', () {
+    const url = 'https://bon.example.com/r/3f1c9c1e-0d55-4c5f-9a53-1f3b7f1a';
+    const size = 600;
+
+    test('decodes dark codes on a light background', () async {
+      final image = _drawQrCode(url, size: size);
+      for (final preprocessing in [
+        QrCodePreprocessing.none,
+        QrCodePreprocessing.blur,
+      ]) {
+        final content = await decodeQrCodeFromLuminance(
+          image,
+          width: size,
+          height: size,
+          preprocessing: preprocessing,
+        );
+        expect(content, url);
+      }
+    });
+
+    test('decodes light codes on a dark background', () async {
+      final content = await decodeQrCodeFromLuminance(
+        _drawQrCode(url, size: size, dark: true),
+        width: size,
+        height: size,
+        preprocessing: QrCodePreprocessing.invert,
+      );
+      expect(content, url);
+    });
+
+    test('returns null without a code', () async {
+      final content = await decodeQrCodeFromLuminance(
+        Uint8List(size * size),
+        width: size,
+        height: size,
+      );
+      expect(content, isNull);
+    });
+  });
+
   group('parseReceiptUrl', () {
     test('accepts web addresses', () {
       expect(
@@ -102,10 +165,12 @@ void main() {
 
   test('extractChannel removes padding and other channels', () {
     final padded = Uint8List.fromList([1, 2, 0, 3, 4, 0]);
-    expect(
-      extractChannel(padded, width: 2, height: 2, bytesPerRow: 3),
-      [1, 2, 3, 4],
-    );
+    expect(extractChannel(padded, width: 2, height: 2, bytesPerRow: 3), [
+      1,
+      2,
+      3,
+      4,
+    ]);
     final bgra = Uint8List.fromList([9, 1, 9, 9, 9, 2, 9, 9]);
     expect(
       extractChannel(
