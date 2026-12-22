@@ -532,19 +532,31 @@ class _ScannerPageState extends State<ScannerPage>
       MaterialPageRoute(builder: (context) => const QrCodeScannerPage()),
     );
     if (url == null) return;
-    final receipt = await rootNavigator.push<ReceiptDocument>(
-      MaterialPageRoute(builder: (context) => ReceiptPage(url: url)),
-    );
-    if (receipt == null || !mounted) return;
 
-    final date = DateFormat.yMMMd(context.dateLocale).format(DateTime.now());
-    final title = '${S.of(context)!.receipt} ${url.host} $date';
-    await DocumentUploadRoute(
-      $extra: receipt.bytes,
-      title: title,
-      filename: _formatUploadFileName(title),
-      fileExtension: receipt.extension,
-    ).push<DocumentUploadResult>(context);
+    var detectDownload = true;
+    while (mounted) {
+      final receipt = await rootNavigator.push<ReceiptDocument>(
+        MaterialPageRoute(
+          builder: (context) =>
+              ReceiptPage(url: url, detectDownload: detectDownload),
+        ),
+      );
+      if (receipt == null || !mounted) return;
+
+      final date = DateFormat.yMMMd(context.dateLocale).format(DateTime.now());
+      final title = '${S.of(context)!.receipt} ${url.host} $date';
+      final uploadResult = await DocumentUploadRoute(
+        $extra: receipt.bytes,
+        title: title,
+        filename: _formatUploadFileName(title),
+        fileExtension: receipt.extension,
+      ).push<DocumentUploadResult>(context);
+      if (uploadResult?.success ?? false) return;
+
+      // Return to the page, so that the receipt is not lost and another
+      // document can be selected if the wrong one was detected.
+      detectDownload = false;
+    }
   }
 
   void _onUploadFromFilesystem() async {

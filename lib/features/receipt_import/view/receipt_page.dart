@@ -18,12 +18,16 @@ import 'package:webview_flutter/webview_flutter.dart';
 ///
 /// There is no common format for the pages behind the QR codes: Some point
 /// directly to a PDF, some offer it as a download and some only show the
-/// receipt. Downloads are therefore intercepted, everything else can be saved
-/// as a PDF by the user.
+/// receipt. A download is started automatically if there is exactly one on the
+/// page. Downloads started by the user are intercepted and everything else can
+/// be saved as a PDF.
 class ReceiptPage extends StatefulWidget {
   final Uri url;
 
-  const ReceiptPage({super.key, required this.url});
+  /// Whether to import the receipt without any interaction if possible.
+  final bool detectDownload;
+
+  const ReceiptPage({super.key, required this.url, this.detectDownload = true});
 
   @override
   State<ReceiptPage> createState() => _ReceiptPageState();
@@ -44,6 +48,12 @@ class _ReceiptPageState extends State<ReceiptPage> {
   /// Addresses which turned out to be regular web pages.
   final Set<Uri> _webPages = {};
 
+  /// Addresses which have already been downloaded automatically.
+  final Set<Uri> _detectedDownloads = {};
+
+  Timer? _downloadDetection;
+  bool _isDetectingDownload = false;
+
   Uri? _lastNavigation;
   DateTime _lastNavigationAt = DateTime.now();
 
@@ -59,6 +69,7 @@ class _ReceiptPageState extends State<ReceiptPage> {
 
   @override
   void dispose() {
+    _downloadDetection?.cancel();
     _downloader.close();
     super.dispose();
   }
@@ -126,6 +137,14 @@ class _ReceiptPageState extends State<ReceiptPage> {
       ),
     );
     if (!mounted) return;
+    if (widget.detectDownload) {
+      // Some shops create the receipt after the page was opened, so the link
+      // may appear at any time.
+      _downloadDetection = Timer.periodic(
+        const Duration(seconds: 1),
+        (_) => _detectDownload(),
+      );
+    }
     if (hasDocumentExtension(widget.url)) {
       await _import(() => _download(widget.url));
     } else {
@@ -190,6 +209,31 @@ class _ReceiptPageState extends State<ReceiptPage> {
     }
   }
 
+  Future<void> _detectDownload() async {
+    if (_isDetectingDownload || _isBusy || _progress < 100) return;
+    _isDetectingDownload = true;
+    try {
+      final result = await _requestFromPage(
+        findDownloadsScript,
+        // There is no response if the page is reloaded in the meantime.
+        timeout: const Duration(seconds: 3),
+      );
+      final urls = (jsonDecode(result) as List).cast<String>();
+      // Leave the decision to the user if it is ambiguous.
+      if (urls.length != 1) return;
+      final url = Uri.parse(urls.single);
+      if (_isBusy || !_detectedDownloads.add(url)) return;
+      await _import(() async {
+        final document = await _fetchDocument(url);
+        return document?.extension == '.pdf' ? document : null;
+      });
+    } on Exception catch (_) {
+      // Not an error, the user can still use the page manually.
+    } finally {
+      _isDetectingDownload = false;
+    }
+  }
+
   // -----------------------------------------------------------------------
   // Import
   // -----------------------------------------------------------------------
@@ -219,6 +263,19 @@ class _ReceiptPageState extends State<ReceiptPage> {
   }
 
   Future<ReceiptDocument?> _download(Uri url) async {
+    final document = await _fetchDocument(url);
+    if (document != null || !mounted) return document;
+
+    if (_webPages.add(url)) {
+      // Not a document, so let the user have a look at it.
+      await _open(url);
+      return null;
+    }
+    throw const FormatException('Not a supported document.');
+  }
+
+  /// Returns `null` if there is no document at the given [url].
+  Future<ReceiptDocument?> _fetchDocument(Uri url) async {
     final currentUrl = Uri.tryParse(await _controller.currentUrl() ?? '');
     // Cookies must only be sent to the site they belong to.
     final cookies = currentUrl != null && currentUrl.host == url.host
@@ -239,14 +296,7 @@ class _ReceiptPageState extends State<ReceiptPage> {
         // Not accessible for the page either.
       }
     }
-
-    if (!mounted) return null;
-    if (_webPages.add(url)) {
-      // Not a document, so let the user have a look at it.
-      await _open(url);
-      return null;
-    }
-    throw const FormatException('Not a supported document.');
+    return null;
   }
 
   Future<ReceiptDocument> _readFromPage(Uri url) async {
@@ -300,7 +350,10 @@ class _ReceiptPageState extends State<ReceiptPage> {
     }
   }
 
-  Future<String> _requestFromPage(String Function(String id) script) async {
+  Future<String> _requestFromPage(
+    String Function(String id) script, {
+    Duration timeout = _requestTimeout,
+  }) async {
     // Not predictable, so that the page itself can not answer the request.
     final id = const Uuid().v4();
     final completer = Completer<String>();
@@ -309,7 +362,7 @@ class _ReceiptPageState extends State<ReceiptPage> {
     completer.future.ignore();
     try {
       await _controller.runJavaScript(script(id));
-      return await completer.future.timeout(_requestTimeout);
+      return await completer.future.timeout(timeout);
     } finally {
       _pageRequests.remove(id);
     }
