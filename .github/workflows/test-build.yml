@@ -38,8 +38,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .dart_tool/hooks_runner
-          key: native-${{ hashFiles('pubspec.*') }}-${{ github.run_id }}
-          restore-keys: native-${{ hashFiles('pubspec.*') }}-
+          key: native2-${{ hashFiles('pubspec.*') }}-${{ github.run_id }}
+          restore-keys: native2-${{ hashFiles('pubspec.*') }}-
 
       # The OpenCV sources are downloaded from GitHub, which sometimes responds
       # with "429 Too Many Requests".
@@ -98,11 +98,11 @@ jobs:
             --target-platform android-arm64 --build-number "$((7400 + GITHUB_RUN_NUMBER))"
 
       - name: Save native libraries
-        if: always()
+        if: success()
         uses: actions/cache/save@v4
         with:
           path: .dart_tool/hooks_runner
-          key: native-${{ hashFiles('pubspec.*') }}-${{ github.run_id }}
+          key: native2-${{ hashFiles('pubspec.*') }}-${{ github.run_id }}
 
       - uses: actions/upload-artifact@v4
         with:
