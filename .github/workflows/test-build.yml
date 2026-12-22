@@ -69,11 +69,9 @@ jobs:
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
       - name: Check formatting
-        continue-on-error: true
         run: dart format --output=show --show=changed --set-exit-if-changed lib/features/receipt_import lib/features/document_scan/view/scanner_page.dart test/src/features/receipt_import
 
       - name: Test
-        continue-on-error: true
         run: flutter test test/src/features/receipt_import
 
       # Keeps the signature stable, so that new builds can be installed as update.
